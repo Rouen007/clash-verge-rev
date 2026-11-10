@@ -1,5 +1,5 @@
 #!name=手机分流-默认PROXY
-#!desc=国内视频/常用国内服务、网易POPO及Apple常规服务直连；Google/OpenAI/Claude/GitHub/Telegram/LINE、Apple Push/Relay、Copilot与Futu走当前PROXY；其余未匹配流量默认PROXY。不包含节点或订阅凭据。
+#!desc=国内视频/常用国内服务、网易POPO、富途及Apple常规服务直连；Google/OpenAI/Claude/GitHub/Telegram/LINE、Apple Push/Relay与Copilot走当前PROXY；其余未匹配流量默认PROXY。不包含节点或订阅凭据。
 
 # 节点的 UDP Relay / Proxy Pass 在 Shadowrocket 节点设置中调整；此规则模块只决定走 DIRECT 或当前 PROXY。
 # AWS 服务器已启用 UDP 时，也要确认客户端节点支持 UDP；蜂窝网络可能另有差异。
@@ -65,12 +65,12 @@ DOMAIN-SUFFIX,apple-relay.mask.apple-dns.net,PROXY
 DOMAIN,copilot.microsoft.com,PROXY
 DOMAIN,copilot.bing.com,PROXY
 
-# Futu / 富途：走 Shadowrocket 当前选择的 PROXY 策略，不绑定特定节点
-DOMAIN-SUFFIX,futunn.com,PROXY
-DOMAIN-SUFFIX,futu5.com,PROXY
-DOMAIN-SUFFIX,futuhk.com,PROXY
-DOMAIN-SUFFIX,futuholdings.com,PROXY
-DOMAIN-SUFFIX,futu.com,PROXY
+# Futu / 富途：已识别的域名直连
+DOMAIN-SUFFIX,futunn.com,DIRECT
+DOMAIN-SUFFIX,futu5.com,DIRECT
+DOMAIN-SUFFIX,futuhk.com,DIRECT
+DOMAIN-SUFFIX,futuholdings.com,DIRECT
+DOMAIN-SUFFIX,futu.com,DIRECT
 
 # State Grid / online electricity services
 DOMAIN-SUFFIX,sgcc.com.cn,DIRECT
