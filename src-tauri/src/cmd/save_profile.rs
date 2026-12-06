@@ -11,8 +11,25 @@ use crate::{
     utils::dirs,
 };
 use clash_verge_logging::{Type, logging, logging_error};
+use serde::Deserialize;
 use smartstring::alias::String;
+use std::collections::HashSet;
 use tokio::fs;
+
+#[derive(Debug, Deserialize, specta::Type)]
+pub struct ProfileFilePatch {
+    pub index: std::string::String,
+    pub file_data: std::string::String,
+}
+
+struct PreparedProfilePatch {
+    patch: ProfileFilePatch,
+    path: std::path::PathBuf,
+    original_content: String,
+    original_existed: bool,
+    is_merge: bool,
+    is_script: bool,
+}
 
 /// 保存profiles的配置
 #[tauri::command]
@@ -90,6 +107,175 @@ pub async fn save_profile_file(
     }
 
     Ok(changes_applied)
+}
+
+/// Save several enhancement files as one transaction.
+///
+/// Split-routing edits update providers, groups and rules together. Writing and
+/// validating the complete set as one operation avoids rejecting valid final
+/// configuration because an intermediate file references a not-yet-written key.
+#[tauri::command]
+#[specta::specta]
+pub async fn save_profile_files(files: Vec<ProfileFilePatch>) -> CmdResult<ValidationOutcome> {
+    if files.is_empty() {
+        return Ok(ValidationOutcome::Valid);
+    }
+
+    let (patches, affects_runtime) = prepare_profile_patches(files).await?;
+    if let Err(error) = write_profile_patches(&patches).await {
+        restore_profile_patches(&patches).await;
+        return Err(error);
+    }
+
+    let validation = validate_profile_patches(&patches).await?;
+    if !validation.is_valid() {
+        return Ok(validation);
+    }
+
+    let outcome = if affects_runtime {
+        apply_profile_patches(&patches).await?
+    } else {
+        ValidationOutcome::Valid
+    };
+    if !outcome.is_valid() {
+        return Ok(outcome);
+    }
+
+    for prepared in &patches {
+        if prepared.is_merge && prepared.patch.index == "Merge" {
+            AutoBackupManager::trigger_backup(AutoBackupTrigger::GlobalMerge);
+        } else if prepared.is_script && prepared.patch.index == "Script" {
+            AutoBackupManager::trigger_backup(AutoBackupTrigger::GlobalScript);
+        }
+        logging!(debug, Type::Config, "批量保存增强文件: {}", prepared.patch.index);
+    }
+
+    Ok(ValidationOutcome::Valid)
+}
+
+async fn prepare_profile_patches(files: Vec<ProfileFilePatch>) -> CmdResult<(Vec<PreparedProfilePatch>, bool)> {
+    let mut seen = HashSet::new();
+    let mut metadata = Vec::with_capacity(files.len());
+    let mut affects_runtime = false;
+
+    {
+        let profiles = Config::profiles().await;
+        let profiles_guard = profiles.latest_arc();
+        for patch in files {
+            if !seen.insert(patch.index.clone()) {
+                return Err(format!("duplicate profile file index: {}", patch.index).into());
+            }
+
+            let item = profiles_guard.get_item(&patch.index).stringify_err()?;
+            let rel_path = item.file.clone().ok_or("file field is null")?;
+            let is_merge = item.itype.as_ref().is_some_and(|kind| kind == "merge");
+            let is_script = item.itype.as_ref().is_some_and(|kind| kind == "script") || rel_path.ends_with(".js");
+            let runtime = profile_affects_runtime(&profiles_guard, &patch.index);
+            affects_runtime |= runtime;
+            metadata.push((patch, rel_path, is_merge, is_script));
+        }
+    }
+
+    let profiles_dir = dirs::app_profiles_dir().stringify_err()?;
+    let mut patches = Vec::with_capacity(metadata.len());
+    for (patch, rel_path, is_merge, is_script) in metadata {
+        let path = profiles_dir.join(rel_path.as_str());
+        let original_existed = fs::try_exists(&path)
+            .await
+            .map_err(|error| String::from(format!("failed to check profile file \"{}\": {error}", path.display())))?;
+        let original_content = if original_existed {
+            PrfItem {
+                file: Some(rel_path),
+                ..Default::default()
+            }
+            .read_file()
+            .await
+            .stringify_err()?
+        } else {
+            String::new()
+        };
+        patches.push(PreparedProfilePatch {
+            patch,
+            path,
+            original_content,
+            original_existed,
+            is_merge,
+            is_script,
+        });
+    }
+
+    Ok((patches, affects_runtime))
+}
+
+async fn write_profile_patches(patches: &[PreparedProfilePatch]) -> CmdResult<()> {
+    for prepared in patches {
+        fs::write(&prepared.path, &prepared.patch.file_data)
+            .await
+            .stringify_err()?;
+    }
+    Ok(())
+}
+
+async fn restore_profile_patches(patches: &[PreparedProfilePatch]) {
+    for prepared in patches {
+        if let Err(error) =
+            restore_original(&prepared.path, &prepared.original_content, prepared.original_existed).await
+        {
+            logging!(error, Type::Config, "恢复增强文件失败: {error}");
+        }
+    }
+}
+
+async fn validate_profile_patches(patches: &[PreparedProfilePatch]) -> CmdResult<ValidationOutcome> {
+    for prepared in patches {
+        let (target, file_type) = if prepared.is_script {
+            (ValidationNoticeTarget::Script, "脚本文件")
+        } else if prepared.is_merge {
+            (ValidationNoticeTarget::Merge, "合并配置文件")
+        } else {
+            (ValidationNoticeTarget::Runtime, "YAML配置文件")
+        };
+
+        match CoreConfigValidator::validate_config_file_outcome(
+            &prepared.path.to_string_lossy(),
+            Some(prepared.is_merge),
+        )
+        .await
+        {
+            Ok(outcome) if outcome.is_valid() => {}
+            Ok(outcome) => {
+                restore_profile_patches(patches).await;
+                handle_validation_notice(&outcome, target, file_type);
+                return Ok(outcome);
+            }
+            Err(error) => {
+                restore_profile_patches(patches).await;
+                return Err(error.to_string().into());
+            }
+        }
+    }
+    Ok(ValidationOutcome::Valid)
+}
+
+async fn apply_profile_patches(patches: &[PreparedProfilePatch]) -> CmdResult<ValidationOutcome> {
+    match CoreManager::global().update_config_forced().await {
+        Ok(outcome) if outcome.is_valid() => {
+            logging_error!(Type::Config, Config::sync_dns_override().await);
+            handle::Handle::refresh_clash();
+            Ok(ValidationOutcome::Valid)
+        }
+        Ok(outcome) => {
+            restore_profile_patches(patches).await;
+            let _ = CoreManager::global().update_config_forced().await;
+            handle_validation_notice(&outcome, ValidationNoticeTarget::Runtime, "运行时配置");
+            Ok(outcome)
+        }
+        Err(error) => {
+            restore_profile_patches(patches).await;
+            let _ = CoreManager::global().update_config_forced().await;
+            Err(error.to_string().into())
+        }
+    }
 }
 
 async fn restore_original(

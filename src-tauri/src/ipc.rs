@@ -81,6 +81,7 @@ pub fn builder() -> tauri_specta::Builder<tauri::Wry> {
             cmd::delete_profile,
             cmd::read_profile_file,
             cmd::save_profile_file,
+            cmd::save_profile_files,
             cmd::get_next_update_time,
             cmd::create_local_backup,
             cmd::list_local_backup,

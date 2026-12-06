@@ -74,6 +74,17 @@ export async function saveProfileFile(index: string, fileData: string) {
   return (await commands.saveProfileFile(index, fileData)).status === 'valid'
 }
 
+export async function saveProfileFiles(
+  files: Array<{ index: string; fileData: string }>,
+) {
+  return commands.saveProfileFiles(
+    files.map(({ index, fileData }) => ({
+      index,
+      file_data: fileData,
+    })),
+  )
+}
+
 export async function importProfile(url: string, option?: IProfileOption) {
   return commands.importProfile(url, option || { with_proxy: true })
 }
