@@ -1,12 +1,20 @@
-import { LanOutlined, LanRounded, WarningRounded } from '@mui/icons-material'
+import {
+  LanOutlined,
+  LanRounded,
+  RouteRounded,
+  WarningRounded,
+} from '@mui/icons-material'
 import { Box, Button, ButtonGroup, Typography } from '@mui/material'
 import { useLockFn } from 'ahooks'
 import { useCallback, useEffect, useReducer, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { closeAllConnections } from 'tauri-plugin-mihomo-api'
 
 import { BaseDialog, BasePage, TooltipIcon } from '@/components/base'
 import { ProviderButton } from '@/components/proxy/provider-button'
 import { ProxyGroups } from '@/components/proxy/proxy-groups'
+import { SplitRoutingDialog } from '@/components/proxy/split-routing-dialog'
+import { useVerge } from '@/hooks/use-verge'
 import {
   useAppRefreshers,
   useClashConfigData,
@@ -39,6 +47,7 @@ const ProxyPage = () => {
     }
   })
   const [chainConfirmOpen, setChainConfirmOpen] = useState(false)
+  const [splitRoutingOpen, setSplitRoutingOpen] = useState(false)
 
   const [chainConfigData, dispatchChainConfigData] = useReducer(
     (_: string | null, action: string | null) => action,
@@ -47,6 +56,7 @@ const ProxyPage = () => {
 
   const { clashConfig } = useClashConfigData()
   const { refreshClashConfig } = useAppRefreshers()
+  const { verge } = useVerge()
 
   const updateChainConfigData = useCallback((value: string | null) => {
     dispatchChainConfigData(value)
@@ -58,6 +68,12 @@ const ProxyPage = () => {
 
   const onChangeMode = useLockFn(async (mode: Mode) => {
     try {
+      if (mode !== curMode && verge?.auto_close_connection) {
+        await mutate(() => closeAllConnections(), {
+          id: 'close-all-connections',
+          errorNotice: false,
+        })
+      }
       // patchClashMode 在后端 PATCH 失败时会 reject，需提示用户而非静默失败
       await mutate(() => patchClashMode(mode), {
         id: 'patch-clash-mode',
@@ -198,6 +214,15 @@ const ProxyPage = () => {
           >
             {t('proxies.page.actions.toggleChain')}
           </Button>
+
+          <Button
+            size="small"
+            variant="outlined"
+            onClick={() => setSplitRoutingOpen(true)}
+            startIcon={<RouteRounded fontSize="small" />}
+          >
+            {t('proxies.page.actions.splitRouting')}
+          </Button>
         </Box>
       }
     >
@@ -222,6 +247,10 @@ const ProxyPage = () => {
       >
         <Typography variant="body2">{chainWarning}</Typography>
       </BaseDialog>
+      <SplitRoutingDialog
+        open={splitRoutingOpen}
+        onClose={() => setSplitRoutingOpen(false)}
+      />
     </BasePage>
   )
 }

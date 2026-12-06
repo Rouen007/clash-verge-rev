@@ -255,15 +255,16 @@ impl Tray {
             return Ok(());
         };
 
-        let (_is_custom_icon, icon_bytes) = TrayState::get_tray_icon(verge).await;
+        let (is_custom_icon, icon_bytes) = TrayState::get_tray_icon(verge).await;
 
         let template = {
             #[cfg(target_os = "macos")]
             {
-                verge.tray_icon.as_ref().is_none_or(|v| v == "monochrome")
+                !is_custom_icon && verge.tray_icon.as_ref().is_none_or(|v| v == "monochrome")
             }
             #[cfg(not(target_os = "macos"))]
             {
+                let _ = (verge, is_custom_icon);
                 false
             }
         };

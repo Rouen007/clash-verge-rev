@@ -201,6 +201,15 @@ export const commands = {
   /**  保存profiles的配置 */
   saveProfileFile: (index: string, fileData: string | null) =>
     __TAURI_INVOKE<ValidationOutcome>('save_profile_file', { index, fileData }),
+  /**
+   *  Save several enhancement files as one transaction.
+   *
+   *  Split-routing edits update providers, groups and rules together. Writing and
+   *  validating the complete set as one operation avoids rejecting valid final
+   *  configuration because an intermediate file references a not-yet-written key.
+   */
+  saveProfileFiles: (files: ProfileFilePatch[]) =>
+    __TAURI_INVOKE<ValidationOutcome>('save_profile_files', { files }),
   getNextUpdateTime: (uid: string) =>
     __TAURI_INVOKE<number | null>('get_next_update_time', { uid }),
   createLocalBackup: () => __TAURI_INVOKE<null>('create_local_backup'),
@@ -757,6 +766,11 @@ export type ProfileDnsSettings_Deserialize = {
 export type ProfileDnsSettings_Serialize = {
   enabled: boolean
   confirmation?: string | null
+}
+
+export type ProfileFilePatch = {
+  index: string
+  file_data: string
 }
 
 export type ProfilePatch = ProfilePatch_Serialize | ProfilePatch_Deserialize
